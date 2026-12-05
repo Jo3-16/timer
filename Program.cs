@@ -7,6 +7,9 @@ static class Program
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern uint SetThreadExecutionState(uint flags);
 
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -24,11 +27,18 @@ static class Program
         layout.Controls.Add(new TimerPanel(), 1, 0);
 
         var form = new Form { Text = "Timer", Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath), ClientSize = new Size(1240, 700), MinimumSize = new Size(600, 520), BackColor = Color.FromArgb(0x12, 0x11, 0x15) };
+        form.HandleCreated += (_, _) =>
+        {
+            // Dunkle Titelleiste: helle Schrift/Symbole, dazu die Fensterfarbe als Leistenfarbe (Farbe erst ab Windows 11, sonst wirkungslos)
+            int dark = 1, caption = 0x151112; // COLORREF 0x00BBGGRR = BackColor #121115
+            DwmSetWindowAttribute(form.Handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
+            DwmSetWindowAttribute(form.Handle, 35 /* DWMWA_CAPTION_COLOR */, ref caption, sizeof(int));
+        };
         form.Controls.Add(layout);
         var headline = new Label
         {
             Text = "Play the long game", Dock = DockStyle.Top, Height = 260, TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.FromArgb(0xE4, 0xE1, 0xE6),
+            ForeColor = Color.FromArgb(0x4C, 0xAF, 0x50), // gleiches Grün wie die Button-Symbole
         };
         form.Controls.Add(headline);
         void FitHeadline()
@@ -226,7 +236,7 @@ class TimerPanel : UserControl
         {
             ClockState.Countdown => Color.FromArgb(0xFB, 0x92, 0x3C),
             ClockState.Paused => Color.FromArgb(0x7A, 0x78, 0x80),
-            _ => Color.FromArgb(0xE4, 0xE1, 0xE6),
+            _ => Color.FromArgb(0x4C, 0xAF, 0x50), // gleiches Grün wie die Button-Symbole
         };
         _start.Enabled = _startCountdown.Enabled = s is ClockState.Idle or ClockState.Paused;
         _pause.Enabled = s is ClockState.Running or ClockState.Countdown;
