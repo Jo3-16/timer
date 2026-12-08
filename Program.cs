@@ -60,17 +60,17 @@ enum ClockState { Idle, Countdown, Running, Paused }
 /// <summary>Timer-Logik ohne UI. Zeit kommt aus einer Uhr (Stopwatch), nicht aus gezählten Ticks – driftet nicht.</summary>
 class WorkoutClock(Func<TimeSpan> now)
 {
-    public static readonly TimeSpan CountdownLength = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan CountdownLength = TimeSpan.FromSeconds(15);
 
     TimeSpan _accumulated; // gelaufene Zeit vor dem letzten Start
     TimeSpan _mark;        // Zeitpunkt des letzten Starts (bzw. Countdown-Starts)
 
     public ClockState State { get; private set; }
 
-    /// <summary>Startet oder setzt nach Pause fort. Während Lauf/Countdown wirkungslos.</summary>
+    /// <summary>Startet bei 0 (auch mitten im Lauf oder nach Stop); nach Pause läuft die Zeit weiter. Im Countdown: sofort los bzw. Countdown neu.</summary>
     public void Start(bool withCountdown = false)
     {
-        if (State is ClockState.Running or ClockState.Countdown) return;
+        if (State is ClockState.Idle or ClockState.Running) _accumulated = TimeSpan.Zero;
         _mark = now();
         State = withCountdown ? ClockState.Countdown : ClockState.Running;
     }
@@ -87,9 +87,10 @@ class WorkoutClock(Func<TimeSpan> now)
             State = _accumulated > TimeSpan.Zero ? ClockState.Paused : ClockState.Idle;
     }
 
+    /// <summary>Hält an und lässt die letzte Zeit stehen; der nächste Start beginnt bei 0.</summary>
     public void Stop()
     {
-        _accumulated = TimeSpan.Zero;
+        if (State == ClockState.Running) _accumulated += now() - _mark;
         State = ClockState.Idle;
     }
 
@@ -124,19 +125,24 @@ class WorkoutClock(Func<TimeSpan> now)
 
         Expect(ClockState.Idle, "00:00");
         c.Start(); Wait(65); Expect(ClockState.Running, "01:05");
-        c.Start(withCountdown: true); Expect(ClockState.Running, "01:05");   // Start im Lauf: wirkungslos
         c.Pause(); Wait(30); Expect(ClockState.Paused, "01:05");
-        c.Start(); Wait(5); Expect(ClockState.Running, "01:10");             // Fortsetzen
-        c.Stop(); Expect(ClockState.Idle, "00:00");
+        c.Start(); Wait(5); Expect(ClockState.Running, "01:10");             // Fortsetzen nach Pause
+        c.Start(); Wait(3); Expect(ClockState.Running, "00:03");             // Start im Lauf: Neustart bei 0
+        c.Stop(); Wait(10); Expect(ClockState.Idle, "00:03");                // Stop lässt die letzte Zeit stehen
+        c.Start(); Wait(2); Expect(ClockState.Running, "00:02");             // nach Stop: wieder ab 0
 
-        c.Start(withCountdown: true); Expect(ClockState.Countdown, "10");
-        Wait(9.5); Expect(ClockState.Countdown, "1");
+        c.Start(withCountdown: true); Expect(ClockState.Countdown, "15");    // Countdown-Start im Lauf
+        Wait(14.5); Expect(ClockState.Countdown, "1");
         Wait(2.5); Expect(ClockState.Running, "00:02");                      // Countdown zählt nicht mit
-        c.Pause(); c.Start(withCountdown: true); Wait(3); Expect(ClockState.Countdown, "7");
+        c.Pause(); c.Start(withCountdown: true); Wait(3); Expect(ClockState.Countdown, "12");
         c.Pause(); Expect(ClockState.Paused, "00:02");                       // Countdown abgebrochen
-        c.Start(withCountdown: true); Wait(11); Expect(ClockState.Running, "00:03");
+        c.Start(withCountdown: true); Wait(16); Expect(ClockState.Running, "00:03"); // nach Pause: läuft weiter
         Wait(3600); Expect(ClockState.Running, "60:03");
-        c.Stop(); c.Start(withCountdown: true); c.Pause(); Expect(ClockState.Idle, "00:00");
+        c.Stop(); Expect(ClockState.Idle, "60:03");
+        c.Start(withCountdown: true); c.Pause(); Expect(ClockState.Idle, "00:00");
+        c.Start(withCountdown: true); Wait(5); c.Start(); Wait(1); Expect(ClockState.Running, "00:01");   // Play im Countdown: sofort los
+        c.Start(withCountdown: true); Wait(5); c.Start(withCountdown: true); Wait(14); Expect(ClockState.Countdown, "1"); // Countdown neu gestartet
+        c.Stop(); Expect(ClockState.Idle, "00:00");
     }
 }
 
@@ -202,10 +208,10 @@ class TimerPanel : UserControl
         BackColor = Color.FromArgb(0x1C, 0x1B, 0x1F);
 
         var tips = new ToolTip();
-        tips.SetToolTip(_startCountdown, "Start nach 10 Sekunden Countdown");
-        tips.SetToolTip(_start, "Start / Fortsetzen");
+        tips.SetToolTip(_startCountdown, "Start nach 15 Sekunden Countdown");
+        tips.SetToolTip(_start, "Start / Fortsetzen (im Lauf: Neustart bei 00:00)");
         tips.SetToolTip(_pause, "Pause");
-        tips.SetToolTip(_stop, "Stop (zurück auf 00:00)");
+        tips.SetToolTip(_stop, "Stop (Zeit bleibt stehen)");
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = ButtonRowHeight, ColumnCount = 4, RowCount = 1 };
         buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -238,7 +244,6 @@ class TimerPanel : UserControl
             ClockState.Paused => Color.FromArgb(0x7A, 0x78, 0x80),
             _ => Color.FromArgb(0x4C, 0xAF, 0x50), // gleiches Grün wie die Button-Symbole
         };
-        _start.Enabled = _startCountdown.Enabled = s is ClockState.Idle or ClockState.Paused;
         _pause.Enabled = s is ClockState.Running or ClockState.Countdown;
         _stop.Enabled = s != ClockState.Idle;
     }
